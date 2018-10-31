@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "facturation.fullname" . }}-api
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    app: {{ include "facturation.fullname" . }}
+    tier: api
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: 80

@@ -1,0 +1,31 @@
+@FacturationApi_HostAddress = http://localhost:5155
+
+### Liste des factures
+GET {{FacturationApi_HostAddress}}/api/factures
+Accept: application/json
+
+### Creation d'une facture
+POST {{FacturationApi_HostAddress}}/api/factures
+Content-Type: application/json
+
+{
+  "numero": "F-2024-001",
+  "dateEmission": "2024-01-05T00:00:00Z",
+  "client": {
+    "identifiant": "CLI-001",
+    "nom": "Client Demo",
+    "email": "client@demo.local"
+  },
+  "details": []
+}
+
+### Televersement d'une piece jointe
+POST {{FacturationApi_HostAddress}}/api/factures/F-2024-001/attachments
+Content-Type: multipart/form-data; boundary=---------------------------BOUNDARY
+
+-----------------------------BOUNDARY
+Content-Disposition: form-data; name="fichier"; filename="facture.pdf"
+Content-Type: application/pdf
+
+< @"C:\\docs\\facture.pdf"
+-----------------------------BOUNDARY--

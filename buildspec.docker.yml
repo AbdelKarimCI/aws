@@ -1,0 +1,37 @@
+version: 0.2
+env:
+  variables:
+    IMAGE_TAG: latest
+phases:
+  install:
+    commands:
+      - echo Activating Docker engine...
+  pre_build:
+    commands:
+      - echo Calculating image tag...
+      - |
+        if [ "$CODEBUILD_RESOLVED_SOURCE_VERSION" != "" ]; then
+          IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
+        fi
+      - echo Logging into Amazon ECR...
+      - aws --version
+      - aws ecr get-login --no-include-email --region $AWS_REGION | bash
+      - ACCOUNT_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+  build:
+    commands:
+      - echo Building API container...
+      - docker build -t $ECR_REPOSITORY/api:$IMAGE_TAG -f deploy/docker/api/Dockerfile .
+      - echo Building worker container...
+      - docker build -t $ECR_REPOSITORY/worker:$IMAGE_TAG -f deploy/docker/worker/Dockerfile .
+  post_build:
+    commands:
+      - echo Tagging images...
+      - docker tag $ECR_REPOSITORY/api:$IMAGE_TAG $ACCOUNT_URI/$ECR_REPOSITORY/api:$IMAGE_TAG
+      - docker tag $ECR_REPOSITORY/worker:$IMAGE_TAG $ACCOUNT_URI/$ECR_REPOSITORY/worker:$IMAGE_TAG
+      - echo Pushing images to ECR...
+      - docker push $ACCOUNT_URI/$ECR_REPOSITORY/api:$IMAGE_TAG
+      - docker push $ACCOUNT_URI/$ECR_REPOSITORY/worker:$IMAGE_TAG
+      - printf '[{"name":"api","imageUri":"%s/%s/api:%s"},{"name":"worker","imageUri":"%s/%s/worker:%s"}]' $ACCOUNT_URI $ECR_REPOSITORY $IMAGE_TAG $ACCOUNT_URI $ECR_REPOSITORY $IMAGE_TAG > imagedefinitions.json
+artifacts:
+  files:
+    - imagedefinitions.json

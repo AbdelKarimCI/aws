@@ -1,0 +1,42 @@
+version: "3.7"
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/api/Dockerfile
+    image: facturation/api:latest
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - AWS__Region=
+      - AWS__S3BucketName=
+      - AWS__S3Prefix=
+      - AWS__SqsQueueUrl=
+      - AWS__SnsTopicArn=
+      - AWS__DynamoDbAuditTable=
+      - AWS__CloudSearchDocumentEndpoint=
+      - AWS__SecretsManagerSecretPrefix=
+      - AWS__RedisEndpoint=
+      - AWS__CognitoAuthority=
+      - AWS__CognitoClientId=
+      - AWS__CognitoClientSecret=
+      - Facturation__ConnectionString=
+    ports:
+      - "8080:80"
+    depends_on:
+      - worker
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/worker/Dockerfile
+    image: facturation/worker:latest
+    environment:
+      - AWS__Region=
+      - AWS__S3BucketName=
+      - AWS__S3Prefix=
+      - AWS__SqsQueueUrl=
+      - AWS__SnsTopicArn=
+      - AWS__DynamoDbAuditTable=
+      - AWS__CloudSearchDocumentEndpoint=
+      - AWS__SecretsManagerSecretPrefix=
+      - AWS__RedisEndpoint=
+      - Facturation__ConnectionString=

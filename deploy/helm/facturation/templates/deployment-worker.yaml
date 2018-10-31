@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "facturation.fullname" . }}-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "facturation.fullname" . }}
+      tier: worker
+  template:
+    metadata:
+      labels:
+        app: {{ include "facturation.fullname" . }}
+        tier: worker
+    spec:
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}/worker:{{ .Values.image.workerTag }}"
+          {{- if or .Values.env.configMaps .Values.env.secrets }}
+          envFrom:
+            {{- range $config := .Values.env.configMaps }}
+            - configMapRef:
+                name: {{ $config }}
+            {{- end }}
+            {{- range $secret := .Values.env.secrets }}
+            - secretRef:
+                name: {{ $secret }}
+            {{- end }}
+          {{- end }}
+          resources: {{- toYaml .Values.resources.worker | nindent 12 }}

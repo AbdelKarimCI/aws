@@ -1,0 +1,22 @@
+# Build outputs
+bin/
+obj/
+
+# Visual Studio / Rider
+*.user
+*.suo
+*.userprefs
+.vs/
+
+# Logs
+*.log
+
+# Dotnet artifacts
+project.lock.json
+*.ide
+
+# Packages
+packages/
+
+# Deploy scripts overrides
+deploy/*.local.*

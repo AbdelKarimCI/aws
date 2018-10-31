@@ -1,0 +1,20 @@
+version: 0.2
+env:
+  variables:
+    BUILD_CONFIGURATION: Release
+phases:
+  install:
+    runtime-versions:
+      dotnet: 2.1
+  build:
+    commands:
+      - echo Restoring dotnet dependencies...
+      - dotnet restore Facturation.Aws.sln
+      - echo Building solution in $BUILD_CONFIGURATION...
+      - dotnet build Facturation.Aws.sln -c $BUILD_CONFIGURATION --no-restore
+      - echo Running tests...
+      - dotnet test Facturation.Aws.sln -c $BUILD_CONFIGURATION --no-build
+artifacts:
+  files:
+    - '**/*'
+  discard-paths: no
