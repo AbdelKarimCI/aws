@@ -1,0 +1,97 @@
+name: Docker Images
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - service: api
+            dockerfile: deploy/docker/api/Dockerfile
+          - service: worker
+            dockerfile: deploy/docker/worker/Dockerfile
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Resolve repository name
+        id: repository
+        shell: bash
+        run: |
+          case "${{ matrix.service }}" in
+            api)
+              echo "name=${{ secrets.ECR_REPOSITORY_API }}" >> "$GITHUB_OUTPUT"
+              ;;
+            worker)
+              echo "name=${{ secrets.ECR_REPOSITORY_WORKER }}" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "Service inconnu: ${{ matrix.service }}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Compute image tag
+        id: tag
+        shell: bash
+        run: |
+          ref="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "value=${ref}" >> "$GITHUB_OUTPUT"
+          elif [[ "${ref}" == "main" ]]; then
+            echo "value=latest" >> "$GITHUB_OUTPUT"
+          else
+            safe=$(echo "${ref}" | tr '/' '-')
+            echo "value=${safe}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push image
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ steps.repository.outputs.name }}:${{ steps.tag.outputs.value }}
+            ${{ steps.ecr.outputs.registry }}/${{ steps.repository.outputs.name }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Write image digest
+        shell: bash
+        run: |
+          echo "${{ steps.ecr.outputs.registry }}/${{ steps.repository.outputs.name }}@${{ steps.build.outputs.digest }}" > digest-${{ matrix.service }}.txt
+
+      - name: Publier le digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.service }}-image
+          path: digest-${{ matrix.service }}.txt

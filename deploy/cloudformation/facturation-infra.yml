@@ -1,0 +1,266 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Infrastructure de base pour la solution Facturation (S3, SQS, SNS, DynamoDB, ECR)
+  ainsi que le rôle IAM utilisé par GitHub Actions pour livrer les artefacts.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: facturation
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9\-]+'
+    Description: Préfixe commun à l'ensemble des ressources.
+
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedPattern: '[a-zA-Z0-9\-]+'
+    Description: Suffixe d'environnement (dev, staging, prod, ...).
+
+  GitHubOrganisation:
+    Type: String
+    Description: Organisation ou utilisateur GitHub autorisé à déployer (ex: acme-corp).
+
+  GitHubRepository:
+    Type: String
+    Description: Nom du dépôt GitHub (ex: facturation-aws).
+
+  GitHubRefFilter:
+    Type: String
+    Default: refs/heads/main
+    Description: >
+      Filtre sur la référence GitHub autorisée à assumer le rôle (par ex. refs/heads/main ou refs/tags/v*).
+
+  CreateGitHubOidcProvider:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >
+      Positionner sur true uniquement si le provider OIDC GitHub n'existe pas encore dans le compte.
+
+  DynamoDbReadCapacity:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 20
+
+  DynamoDbWriteCapacity:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 20
+
+Conditions:
+  CreateOidcProvider: !Equals [!Ref CreateGitHubOidcProvider, 'true']
+
+Resources:
+  GitHubOidcProvider:
+    Condition: CreateOidcProvider
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+      ThumbprintList:
+        - 6938fd4d98bab03faadb97b34396831e3780aea1
+
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${ProjectName}-${EnvironmentName}-api'
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 10,
+                "description": "Supprime les images obsolètes",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 10
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+
+  WorkerRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${ProjectName}-${EnvironmentName}-worker'
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 10,
+                "description": "Supprime les images obsolètes",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 10
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+
+  GithubActionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${EnvironmentName}-gha'
+      Description: Rôle assumé par GitHub Actions pour publier les images et les stacks.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                - !If
+                  - CreateOidcProvider
+                  - !Ref GitHubOidcProvider
+                  - !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrganisation}/${GitHubRepository}:${GitHubRefFilter}
+      Policies:
+        - PolicyName: GithubActionsDeploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:CreateRepository
+                  - ecr:DescribeImages
+                  - ecr:DescribeRepositories
+                  - ecr:GetAuthorizationToken
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:ListImages
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !GetAtt ApiRepository.Arn
+                  - !GetAtt WorkerRepository.Arn
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:ListStacks
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - secretsmanager:GetSecretValue
+                  - kms:Decrypt
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: '*'
+
+  AttachmentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-${EnvironmentName}-attachments-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 365
+
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ProjectName}-${EnvironmentName}-audit'
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref DynamoDbReadCapacity
+        WriteCapacityUnits: !Ref DynamoDbWriteCapacity
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+
+  TasksQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ProjectName}-${EnvironmentName}-tasks'
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+
+  EventsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${EnvironmentName}-events'
+      KmsMasterKeyId: alias/aws/sns
+
+  DatabaseConnectionSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub '${ProjectName}/${EnvironmentName}/database'
+      Description: Chaîne de connexion SQL Server utilisée par la solution Facturation.
+      SecretString: '{"ConnectionString":"Server=tcp:host,1433;Initial Catalog=Facturation;User Id=app;Password=ChangerMoi"}'
+
+Outputs:
+  ApiRepositoryUri:
+    Description: URI ECR pour l'API.
+    Value: !GetAtt ApiRepository.RepositoryUri
+
+  WorkerRepositoryUri:
+    Description: URI ECR pour le worker.
+    Value: !GetAtt WorkerRepository.RepositoryUri
+
+  GithubActionsRoleArn:
+    Description: Rôle à utiliser dans GitHub Actions (secrets.AWS_ROLE_TO_ASSUME).
+    Value: !GetAtt GithubActionsRole.Arn
+
+  AttachmentsBucketName:
+    Description: Bucket S3 pour les pièces jointes.
+    Value: !Ref AttachmentsBucket
+
+  TasksQueueUrl:
+    Description: URL de la file SQS consommée par le worker.
+    Value: !Ref TasksQueue
+
+  EventsTopicArn:
+    Description: ARN du topic SNS recevant les évènements de facturation.
+    Value: !Ref EventsTopic
+
+  AuditTableName:
+    Description: Table DynamoDB utilisée pour l'audit.
+    Value: !Ref AuditTable
+
+  DatabaseSecretArn:
+    Description: Secret contenant la chaîne de connexion SQL Server.
+    Value: !Ref DatabaseConnectionSecret

@@ -5,26 +5,27 @@ using Facturation.Infrastructure;
 using Facturation.Infrastructure.DependencyInjection;
 using Facturation.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 
 namespace Facturation.Api
 {
     public class Startup
     {
-        public Startup(IConfiguration configuration, IHostingEnvironment environment)
+        private const string OpenIdConnectScheme = "OpenIdConnect";
+
+        public Startup(IConfiguration configuration, IWebHostEnvironment environment)
         {
             Configuration = configuration;
             Environment = environment;
         }
 
         public IConfiguration Configuration { get; }
-        private IHostingEnvironment Environment { get; }
+        private IWebHostEnvironment Environment { get; }
 
         public void ConfigureServices(IServiceCollection services)
         {
@@ -37,10 +38,10 @@ namespace Facturation.Api
             services.AddResponseCaching();
             services.AddResponseCompression();
             services.AddHealthChecks();
-            services.AddMvc(options =>
+            services.AddControllers(options =>
             {
                 options.CacheProfiles.Add("Default30", new CacheProfile { Duration = 30 });
-            }).SetCompatibilityVersion(CompatibilityVersion.Version_2_1);
+            });
 
             services.AddScoped<ClientRepository>(_ => RepositoryFactory.CreateClientRepository());
             services.AddScoped<ProduitRepository>(_ => RepositoryFactory.CreateProduitRepository());
@@ -48,11 +49,8 @@ namespace Facturation.Api
             services.AddScoped<DetailFactureRepository>(_ => RepositoryFactory.CreateDetailRepository());
         }
 
-        public void Configure(IApplicationBuilder app, ILoggerFactory loggerFactory)
+        public void Configure(IApplicationBuilder app)
         {
-            loggerFactory.AddConsole(Configuration.GetSection("Logging"));
-            loggerFactory.AddDebug();
-
             InitializeAwsResources(app.ApplicationServices);
             ConfigureRepositoryFactory(app.ApplicationServices);
 
@@ -68,9 +66,15 @@ namespace Facturation.Api
             app.UseHttpsRedirection();
             app.UseResponseCompression();
             app.UseResponseCaching();
+            app.UseRouting();
             app.UseAuthentication();
-            app.UseHealthChecks("/health");
-            app.UseMvc();
+            app.UseAuthorization();
+
+            app.UseEndpoints(endpoints =>
+            {
+                endpoints.MapHealthChecks("/health");
+                endpoints.MapControllers();
+            });
         }
 
         private void ConfigureCaching(IServiceCollection services)
@@ -78,7 +82,7 @@ namespace Facturation.Api
             string redisConnection = Configuration["AWS:RedisEndpoint"] ?? Configuration["AWS_REDIS_ENDPOINT"];
             if (!string.IsNullOrEmpty(redisConnection))
             {
-                services.AddDistributedRedisCache(options =>
+                services.AddStackExchangeRedisCache(options =>
                 {
                     options.Configuration = redisConnection;
                     options.InstanceName = "facturation:";
@@ -102,10 +106,10 @@ namespace Facturation.Api
                     .AddAuthentication(options =>
                     {
                         options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-                        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+                        options.DefaultChallengeScheme = OpenIdConnectScheme;
                     })
                     .AddCookie()
-                    .AddOpenIdConnect(options =>
+                    .AddOpenIdConnect(OpenIdConnectScheme, options =>
                     {
                         options.ClientId = clientId;
                         options.ClientSecret = clientSecret;

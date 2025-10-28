@@ -84,7 +84,7 @@ namespace Facturation.Infrastructure.Search
 
             var request = new UploadDocumentsRequest
             {
-                ContentType = ContentType.Applicationjson,
+                ContentType = ContentType.ApplicationJson,
                 Documents = new MemoryStream(payload)
             };
 

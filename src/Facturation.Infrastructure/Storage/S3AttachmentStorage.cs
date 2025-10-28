@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Amazon.S3.Util;
 
 namespace Facturation.Infrastructure.Storage
 {
@@ -25,7 +26,7 @@ namespace Facturation.Infrastructure.Storage
 
         public async Task InitializeAsync()
         {
-            bool exists = await Amazon.S3.Util.AmazonS3Util.DoesS3BucketExistAsync(_s3, _bucketName).ConfigureAwait(false);
+            bool exists = await AmazonS3Util.DoesS3BucketExistV2Async(_s3, _bucketName).ConfigureAwait(false);
             if (!exists)
             {
                 await _s3.PutBucketAsync(new PutBucketRequest
